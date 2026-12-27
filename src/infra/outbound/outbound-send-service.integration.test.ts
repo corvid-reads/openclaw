@@ -2,10 +2,12 @@ import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { useAutoCleanupTempDirTracker } from "../../../test/helpers/temp-dir.js";
 import type { AgentToolResult } from "../../agents/runtime/index.js";
+import type { ChannelPlugin } from "../../channels/plugins/types.public.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import {
   loadSessionEntryReadOnly,
   loadTranscriptEvents,
+  replaceSessionEntry,
 } from "../../config/sessions/session-accessor.js";
 import { readTranscriptEventMessage } from "../../config/sessions/session-accessor.sqlite-read.js";
 import { sendDurableMessageBatch } from "../../plugin-sdk/channel-outbound.js";
@@ -15,8 +17,10 @@ import {
   setActivePluginRegistry,
 } from "../../plugins/runtime.js";
 import { closeOpenClawAgentDatabasesAsync } from "../../state/openclaw-agent-db.js";
+import { loadBundledPluginFacade } from "../../test-utils/bundled-plugin-public-surface.js";
 import { createOutboundTestPlugin, createTestRegistry } from "../../test-utils/channel-plugins.js";
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
+import { normalizeSessionDeliveryState } from "../../utils/delivery-context.shared.js";
 import { runMessageAction } from "./message-action-runner.js";
 import { executeSendAction } from "./outbound-send-service.js";
 
@@ -187,5 +191,103 @@ it.each([
     } finally {
       restoreActivePluginRegistrySnapshot(registry);
     }
+  });
+});
+
+const { discordPlugin } = await loadBundledPluginFacade<{ discordPlugin: ChannelPlugin }>({
+  pluginId: "discord",
+  artifactBasename: "channel-plugin-api.ts",
+});
+
+const user = "111111111111111111";
+const dmChannel = "999999999999999999";
+const dmKeys = {
+  main: "agent:main:main",
+  "per-channel-peer": `agent:main:discord:direct:${user}`,
+};
+const channelKey = `agent:main:discord:channel:${dmChannel}`;
+
+it.each([
+  { dmScope: "main", from: "own reply", to: `channel:${dmChannel}`, dm: [] },
+  { dmScope: "main", from: "own reply", to: `user:${user}`, dm: [] },
+  { dmScope: "main", from: "automation", to: `channel:${dmChannel}`, dm: ["Hi"] },
+  { dmScope: "main", from: "automation", to: `user:${user}`, dm: ["Hi"] },
+  { dmScope: "per-channel-peer", from: "own reply", to: `channel:${dmChannel}`, dm: [] },
+  { dmScope: "per-channel-peer", from: "own reply", to: `user:${user}`, dm: [] },
+  { dmScope: "per-channel-peer", from: "automation", to: `channel:${dmChannel}`, dm: ["Hi"] },
+  { dmScope: "per-channel-peer", from: "automation", to: `user:${user}`, dm: ["Hi"] },
+] as const)("keeps one Discord DM with dmScope $dmScope: $from to $to", async (scenario) => {
+  const { dmScope, from, to, dm } = scenario;
+  const dmKey = dmKeys[dmScope];
+  await withOpenClawTestState({ scenario: "minimal" }, async () => {
+    const dir = tempDirs.make("openclaw-discord-dm-");
+    const storePath = path.join(dir, "agents", "main", "sessions", "sessions.json");
+    const cfg: OpenClawConfig = { session: { store: storePath, dmScope } };
+    await replaceSessionEntry(
+      { sessionKey: dmKey, storePath },
+      {
+        sessionId: "dm",
+        updatedAt: 1,
+        chatType: "direct",
+        delivery: normalizeSessionDeliveryState({
+          context: { channel: "discord", to: `user:${user}`, accountId: "default" },
+          origin: {
+            provider: "discord",
+            chatType: "direct",
+            from: `discord:${user}`,
+            to: `user:${user}`,
+            accountId: "default",
+            nativeChannelId: dmChannel,
+            nativeDirectUserId: user,
+          },
+        }),
+      },
+    );
+    const plugin = createOutboundTestPlugin({
+      id: "discord",
+      capabilities: discordPlugin.capabilities,
+      messaging: discordPlugin.messaging,
+      outbound: {
+        deliveryMode: "direct",
+        sendText: async () => ({ channel: "discord", messageId: "platform-message" }),
+      },
+    });
+    const registry = captureActivePluginRegistrySnapshot();
+    setActivePluginRegistry(createTestRegistry([{ pluginId: "discord", source: "test", plugin }]));
+    try {
+      if (from === "own reply") {
+        // What deliverDiscordReply does.
+        const sent = await sendDurableMessageBatch({
+          cfg,
+          channel: "discord",
+          to,
+          payloads: [{ text: "Hi" }],
+          session: { key: dmKey, agentId: "main" },
+        });
+        expect(sent.status).toBe("sent");
+      } else {
+        await runMessageAction({
+          cfg,
+          action: "send",
+          params: { channel: "discord", target: to, message: "Hi" },
+          sessionKey: "agent:main:cron:nightly",
+          agentId: "main",
+        });
+      }
+    } finally {
+      restoreActivePluginRegistrySnapshot(registry);
+    }
+    const history = async (sessionKey: string) => {
+      const entry = loadSessionEntryReadOnly({ sessionKey, storePath });
+      return entry
+        ? (await loadTranscriptEvents({ sessionKey, sessionId: entry.sessionId, storePath }))
+            .map(readTranscriptEventMessage)
+            .flatMap((m) => (m ? [(m.content as { text: string }[])[0]?.text] : []))
+        : undefined;
+    };
+    expect({ dm: await history(dmKey), channel: await history(channelKey) }).toEqual({
+      dm,
+      channel: undefined,
+    });
   });
 });
