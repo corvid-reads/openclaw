@@ -10,6 +10,7 @@ import type {
   ChannelDirectoryEntry,
   ChannelDirectoryEntryKind,
 } from "../channels/plugins/types.core.js";
+import type { ChannelPlugin } from "../channels/plugins/types.public.js";
 import type { ConversationIdentity } from "../config/sessions/conversation-identity.js";
 import * as conversationRegistry from "../config/sessions/conversation-registry.js";
 import {
@@ -30,6 +31,7 @@ import * as outboundSession from "../infra/outbound/outbound-session.js";
 import { createDeferredCore } from "../shared/deferred.js";
 import { openOpenClawAgentDatabase } from "../state/openclaw-agent-db.js";
 import { resolveIncognitoOpenClawAgentSqlitePath } from "../state/openclaw-agent-db.paths.js";
+import { loadBundledPluginFacade } from "../test-utils/bundled-plugin-public-surface.js";
 import { createChannelTestPluginBase } from "../test-utils/channel-plugins.js";
 import {
   createOpenClawTestState,
@@ -386,4 +388,42 @@ describe("worker conversation reads", () => {
     expect(worker).not.toHaveBeenCalled();
     await expect(fs.stat(memory.storePath)).rejects.toMatchObject({ code: "ENOENT" });
   });
+});
+
+it("lists Discord server channels without looking each one up", async () => {
+  const { discordPlugin } = await loadBundledPluginFacade<{ discordPlugin: ChannelPlugin }>({
+    pluginId: "discord",
+    artifactBasename: "channel-plugin-api.ts",
+  });
+  vi.spyOn(channelResolution, "resolveOutboundChannelPlugin").mockReturnValue(discordPlugin);
+  vi.spyOn(conversationRegistry, "registerConversationAddresses").mockResolvedValue(undefined);
+  vi.spyOn(conversationRegistry, "listConversations").mockResolvedValue([]);
+  const paths: string[] = [];
+  vi.stubGlobal("fetch", async (input: string | URL) => {
+    const { pathname } = new URL(input);
+    paths.push(pathname.replace(/^\/api\/v\d+/, ""));
+    if (pathname.endsWith("/users/@me/guilds")) {
+      return Response.json([{ id: "900", name: "Guild" }]);
+    }
+    if (pathname.endsWith("/guilds/900/channels")) {
+      return Response.json(
+        Array.from({ length: 60 }, (_, i) => ({ id: `${7001 + i}`, name: `room-${i}`, type: 0 })),
+      );
+    }
+    return Response.json({ id: pathname.split("/").at(-1), type: 0, guild_id: "900" });
+  });
+  const state = await createOpenClawTestState({ scenario: "minimal" });
+  try {
+    await runGatewayConversationList({
+      config: { channels: { discord: { enabled: true, token: "test-token" } } },
+      agentId: "main",
+      channel: "discord",
+      limit: 50,
+    });
+  } finally {
+    await state.cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+  expect(paths).toEqual(["/users/@me/guilds", "/guilds/900/channels"]);
 });

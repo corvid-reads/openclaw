@@ -43,6 +43,7 @@ import {
   createDiscordHandlerParams,
   createIngressLifecycle,
 } from "./message-handler.test-helpers.js";
+import { buildDiscordRoutePeer, resolveDiscordConversationRoute } from "./route-resolution.js";
 
 registerDiscordProcessTestLifecycle();
 const progressStreaming = { mode: "progress", progress: { toolProgress: true } } as const;
@@ -814,5 +815,51 @@ describe("Discord durable commentary delivery", () => {
     );
     expectFreshFinalText("done");
     expect(draftStream.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("processDiscordMessage DM transcript route", () => {
+  const userId = "111111111111111111";
+  const binding = {
+    agentId: "main",
+    match: { channel: "discord", peer: { kind: "direct" as const, id: userId } },
+  };
+  it.each([
+    { name: "dmScope main", session: { dmScope: "main" as const } },
+    { name: "dmScope per-channel-peer", session: { dmScope: "per-channel-peer" as const } },
+    {
+      name: "a binding with its own dmScope",
+      session: { dmScope: "main" as const },
+      bindings: [{ ...binding, session: { dmScope: "per-channel-peer" as const } }],
+    },
+  ])("pins a reply to the session the DM came in on: $name", async ({ session, bindings }) => {
+    const cfg = { session, ...(bindings ? { bindings } : {}) };
+    const messageChannelId = "999999999999999999";
+    const route = resolveDiscordConversationRoute({
+      cfg,
+      accountId: "default",
+      peer: buildDiscordRoutePeer({
+        isDirectMessage: true,
+        isGroupDm: false,
+        directUserId: userId,
+        conversationId: messageChannelId,
+      }),
+    });
+    mockFinalReply({ text: "Hi" }, true);
+
+    await runBase({
+      ...createDirectMessageContextOverrides(),
+      cfg,
+      messageChannelId,
+      author: { id: userId, username: "alice", discriminator: "0", globalName: "Alice" },
+      route,
+      baseSessionKey: route.sessionKey,
+    });
+
+    expect(firstMockArg(deliverDiscordReply, "deliverDiscordReply")).toMatchObject({
+      sessionKey: route.sessionKey,
+      target: `channel:${messageChannelId}`,
+      transcriptRoute: { sessionKey: route.sessionKey },
+    });
   });
 });
