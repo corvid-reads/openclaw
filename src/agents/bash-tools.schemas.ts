@@ -4,6 +4,8 @@ import {
   isSecretEgressProxyActive,
   secretEgressProxyRestrictsTraffic,
 } from "../secrets/egress-proxy/registry.js";
+import { readSecretStoreOnRequestState } from "../secrets/store/secret-store-on-request-state.js";
+import { EXEC_SECRETS_MAX } from "./bash-tools.exec-secrets.js";
 import { isRequestedExecTargetAllowed, resolveExecHost } from "./bash-tools.exec-target.js";
 import type { ExecToolDefaults } from "./bash-tools.exec-types.js";
 import { PROCESS_ACTION_GUIDANCE, PROCESS_TOOL_ACTIONS } from "./bash-tools.process-actions.js";
@@ -66,6 +68,13 @@ export const execSchema = Type.Object({
         "Gateway host only. false: skip OpenClaw's secret proxy; the command gets no protected stored secrets. Use for a daemon that detaches itself, or a background service that must survive a Gateway restart, when it needs no stored secret.",
     }),
   ),
+  secrets: Type.Optional(
+    Type.Array(Type.String(), {
+      maxItems: EXEC_SECRETS_MAX,
+      description:
+        "Gateway host only. Names of on-request stored secrets or env entries this command needs; the secrets tool (action list) shows them. Entries set to always arrive without being named.",
+    }),
+  ),
   host: optionalStringEnum(EXEC_TOOL_HOST_VALUES, {
     description: "Omit: named node or configured host. auto: configured host.",
   }),
@@ -99,6 +108,18 @@ function offersSecretProxyOptOut(defaults?: ExecSchemaDefaults): boolean {
   if (!isSecretEgressProxyActive() || secretEgressProxyRestrictsTraffic()) {
     return false;
   }
+  return mayRunOnGateway(defaults);
+}
+
+function offersSecretSelection(defaults?: ExecSchemaDefaults): boolean {
+  const onRequest = readSecretStoreOnRequestState();
+  if (!onRequest.env && !(onRequest.protected && isSecretEgressProxyActive())) {
+    return false;
+  }
+  return mayRunOnGateway(defaults);
+}
+
+function mayRunOnGateway(defaults?: ExecSchemaDefaults): boolean {
   if (defaults?.sandboxRequired) {
     return false;
   }
@@ -111,7 +132,7 @@ function offersSecretProxyOptOut(defaults?: ExecSchemaDefaults): boolean {
 
 const execSchemas = createCachedToolSchema({
   key: (defaults?: ExecSchemaDefaults) =>
-    `${defaults?.sandboxRequired ? "sandbox" : (defaults?.host ?? "auto")}:${Boolean(defaults?.sandbox)}:${defaults?.sandbox?.placement === true}:${offersSecretProxyOptOut(defaults)}`,
+    `${defaults?.sandboxRequired ? "sandbox" : (defaults?.host ?? "auto")}:${Boolean(defaults?.sandbox)}:${defaults?.sandbox?.placement === true}:${offersSecretProxyOptOut(defaults)}:${offersSecretSelection(defaults)}`,
   build: buildExecSchemas,
 });
 
@@ -136,12 +157,14 @@ function buildExecSchemas(defaults?: ExecSchemaDefaults) {
       description: `Omit: named node or configured host (${configuredTarget === "auto" ? (sandboxAvailable ? "sandbox" : "gateway") : configuredTarget}). auto: configured host.`,
     }),
   });
-  return offersSecretProxyOptOut(defaults)
-    ? { standard: complete, completion: Type.Omit(complete, ["yieldMs", "background"]) }
-    : {
-        standard: Type.Omit(complete, ["secretProxy"]),
-        completion: Type.Omit(complete, ["secretProxy", "yieldMs", "background"]),
-      };
+  const hidden = [
+    ...(offersSecretProxyOptOut(defaults) ? [] : (["secretProxy"] as const)),
+    ...(offersSecretSelection(defaults) ? [] : (["secrets"] as const)),
+  ];
+  return {
+    standard: Type.Omit(complete, hidden),
+    completion: Type.Omit(complete, [...hidden, "yieldMs", "background"]),
+  };
 }
 
 export const nodeExecSchema = Type.Object({
