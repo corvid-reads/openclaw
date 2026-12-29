@@ -118,6 +118,7 @@ import {
 } from "./lib/extension-test-plan.mts";
 import { createGatewayServerTestTargetChunks } from "./lib/gateway-server-test-plan.mts";
 import { GIT_LS_FILES_MAX_BUFFER_BYTES } from "./lib/list-test-files.mts";
+import { isExclusiveCiTestConfig } from "./lib/local-check-runtime.mts";
 import {
   readRuntimeWorkerDescriptorReads,
   readTestSelectorExportNames,
@@ -507,7 +508,12 @@ export function orderFullSuiteSpecsForParallelRun<T extends VitestShardTimingSpe
     }
     return a.config.localeCompare(b.config);
   });
-  return interleaveSlowAndFastSpecs(sortedSpecs);
+  const exclusive: T[] = [];
+  const shared: T[] = [];
+  for (const spec of sortedSpecs) {
+    (isExclusiveCiTestConfig(spec.config) ? exclusive : shared).push(spec);
+  }
+  return [...interleaveSlowAndFastSpecs(shared), ...exclusive];
 }
 const PROCESS_VITEST_CONFIG = "test/vitest/vitest.process.config.ts";
 const RUNTIME_CONFIG_VITEST_CONFIG = "test/vitest/vitest.runtime-config.config.ts";

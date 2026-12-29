@@ -14,6 +14,7 @@ import { parseVitestExecutionArgs } from "../../scripts/lib/vitest-cli.mts";
 import { resolveLocalVitestScheduling } from "../../scripts/lib/vitest-local-scheduling.mts";
 import { resolveVitestNodeArgs } from "../../scripts/lib/vitest-node-args.mts";
 import { resolveVitestRuntimeCliSelections } from "../../scripts/lib/vitest-runtime-selection.mts";
+import { resolveShardTimingKey } from "../../scripts/lib/vitest-shard-metadata.mts";
 import { execNodeEvalSync } from "../../src/test-utils/node-process.js";
 import { useAutoCleanupTempDirTracker } from "../helpers/temp-dir.js";
 import { createGatewayDatabaseWorkersVitestConfig } from "../vitest/vitest.gateway-database-workers.config.ts";
@@ -32,6 +33,7 @@ const {
   createVitestRunSpecs: runSpecs,
   findUnmatchedExplicitTestTargets: unmatchedTargets,
   hasImportGraphImpactOnTargets,
+  orderFullSuiteSpecsForParallelRun,
   parseTestProjectsArgs: parseArgs,
   resolveChangedTargetArgs: changedArgs,
   resolveChangedTestTargetPlan: changedPlan,
@@ -697,6 +699,33 @@ describe("test-projects args", () => {
         },
       ),
     ).toBe(2);
+  });
+
+  it("runs exclusive shards back to back after the interleaved shared ones", () => {
+    const shard = (config: string, name: string) => ({
+      config: `test/vitest/vitest.${config}.config.ts`,
+      includePatterns: [name],
+      env: {},
+    });
+    const durations = [
+      [shard("utils", "slow.test.ts"), 90],
+      [shard("gateway-server", "server.test.ts"), 80],
+      [shard("gateway-database-workers", "workers.test.ts"), 70],
+      [shard("utils", "medium.test.ts"), 20],
+      [shard("utils", "fast.test.ts"), 10],
+    ] as const;
+    const ordered = orderFullSuiteSpecsForParallelRun(
+      durations.map(([spec]) => spec),
+      new Map(durations.map(([spec, ms]) => [resolveShardTimingKey(spec), ms])),
+    );
+
+    expect(ordered.map((spec) => spec.includePatterns[0])).toEqual([
+      "slow.test.ts",
+      "fast.test.ts",
+      "medium.test.ts",
+      "server.test.ts",
+      "workers.test.ts",
+    ]);
   });
 
   it("gives parallel Vitest shards separate filesystem module caches", () => {
