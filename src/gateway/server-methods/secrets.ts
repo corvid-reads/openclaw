@@ -461,6 +461,7 @@ export function createSecretsHandlers(params: {
               ...(requestParams.allowedHosts !== undefined
                 ? { allowedHosts: requestParams.allowedHosts }
                 : {}),
+              expectedEntry: requestParams.expectedEntry,
               updatedBy: params.storeWriteService.resolveUpdatedBy(client),
               assertCurrent,
             }),

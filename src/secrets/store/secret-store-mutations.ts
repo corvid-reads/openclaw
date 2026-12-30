@@ -200,7 +200,11 @@ export async function updateSecretStoreInjection(
   params: Pick<
     SecretStoreWriteParams,
     "scope" | "name" | "database" | "assertCurrent" | "updatedBy"
-  > & { injection: SecretStoreInjection; allowedHosts?: readonly string[] },
+  > & {
+    injection: SecretStoreInjection;
+    allowedHosts?: readonly string[];
+    expectedEntry?: SecretStoreAllowedHostsExpectation;
+  },
 ): Promise<void> {
   const context = captureOpenClawStateWorkerContext(params.database);
   const { database: _database, assertCurrent, ...input } = params;

@@ -105,6 +105,7 @@ export const SCHEMA_MIGRATION_BACKUP_TABLES: Record<
       "meeting_transcript_sessions",
       "meeting_transcript_utterances",
       "meeting_transcript_summaries",
+      "secret_store_entries",
       "sqlite_stat1",
       "sqlite_stat4",
     ],

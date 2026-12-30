@@ -510,6 +510,7 @@ describe("secrets tool", () => {
     const text = result.content[0];
     assert(text?.type === "text", "expected text result");
     expect(text.text.length).toBeLessThan(1800);
+    expect(text.text).toContain("ask the user to start a new session");
     expect(text.text).not.toMatch(/private-env-value|UNRELATED_ENV|proposed\.example\.test/);
     expect(text.text).not.toContain(longHost.slice(0, 62));
     expect(text.text).not.toContain("allowedHosts");

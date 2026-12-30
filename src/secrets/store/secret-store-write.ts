@@ -273,6 +273,11 @@ export type SecretStoreAllowedHostsExpectation = {
   allowedHosts: readonly string[];
 };
 
+function sameAllowedHosts(stored: string | null, expected: readonly string[]): boolean {
+  const hosts = parseSecretAllowedHosts(stored);
+  return hosts.length === expected.length && hosts.every((host, index) => host === expected[index]);
+}
+
 export function updateSecretStoreAllowedHostsInDatabase(
   params: {
     scope: SecretStoreScope;
@@ -310,12 +315,7 @@ export function updateSecretStoreAllowedHostsInDatabase(
             .where("created_at_ms", "=", expected.createdAtMs)
             .where("updated_at_ms", "=", expected.updatedAtMs),
         );
-        const currentHosts = parseSecretAllowedHosts(current?.allowed_hosts);
-        if (
-          !current ||
-          currentHosts.length !== expected.allowedHosts.length ||
-          !currentHosts.every((host, index) => host === expected.allowedHosts[index])
-        ) {
+        if (!current || !sameAllowedHosts(current.allowed_hosts, expected.allowedHosts)) {
           throw new SecretStoreValidationError(
             "SECRET_STORE_ENTRY_CHANGED",
             "The protected secret changed.",
@@ -352,6 +352,7 @@ export function updateSecretStoreInjectionInDatabase(
     name: string;
     injection: SecretStoreInjection;
     allowedHosts?: readonly string[];
+    expectedEntry?: SecretStoreAllowedHostsExpectation;
     updatedBy: string | null;
     database?: OpenClawStateDatabaseOptions;
     now: number;
@@ -369,6 +370,27 @@ export function updateSecretStoreInjectionInDatabase(
     ({ db: sqlite }) => {
       admit("transaction");
       const db = getNodeSqliteKysely<SecretStoreDatabase>(sqlite);
+      const expected = params.expectedEntry;
+      if (expected) {
+        const current = executeSqliteQueryTakeFirstSync(
+          sqlite,
+          db
+            .selectFrom("secret_store_entries")
+            .select("allowed_hosts")
+            .where("scope_kind", "=", "team")
+            .where("scope_id", "=", "")
+            .where("name", "=", params.name)
+            .where("deleted_at_ms", "is", null)
+            .where("created_at_ms", "=", expected.createdAtMs)
+            .where("updated_at_ms", "=", expected.updatedAtMs),
+        );
+        if (!current || !sameAllowedHosts(current.allowed_hosts, expected.allowedHosts)) {
+          throw new SecretStoreValidationError(
+            "SECRET_STORE_ENTRY_CHANGED",
+            `Secret store entry "${params.name}" changed since it was listed. Check it and try again.`,
+          );
+        }
+      }
       let update = db
         .updateTable("secret_store_entries")
         .set({

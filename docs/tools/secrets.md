@@ -74,9 +74,11 @@ affected config after you save. See [Secrets management](/gateway/secrets).
 **In commands:** a protected secret reaches commands only through the egress proxy
 (`secrets.egressProxy.enabled`). A requested secret is
 [`on-request`](/gateway/secrets/secret-store-and-egress#choose-what-each-command-receives): the
-agent names it in exec's `secrets`. The command sees a placeholder in an environment variable with
-the entry's name. The proxy replaces it with the real value in HTTPS requests to an allowed host.
-Do not override or print that variable.
+agent names it in exec's `secrets`. A session keeps the tool schema it started with, so if nothing
+was on request then, exec does not list `secrets` there. It still accepts the argument, and a new
+session lists it. The command sees a placeholder in an environment variable with the entry's name.
+The proxy replaces it with the real value in HTTPS requests to an allowed host. Do not override or
+print that variable.
 
 This has limits:
 

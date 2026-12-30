@@ -183,6 +183,41 @@ it("restores meetings and their next sequence without resurrecting a released le
   ).toBeUndefined();
 });
 
+it("backs up stored secrets before the upgrade alters their table", async () => {
+  const { pathname, options } = legacy();
+  const stored = (db: DatabaseSync) => db.prepare("SELECT * FROM secret_store_entries").all();
+  const before = (() => {
+    using db = new DatabaseSync(pathname);
+    db.exec(`INSERT INTO secret_store_entries
+      (scope_kind, scope_id, name, value, kind, created_at_ms, updated_at_ms)
+      VALUES ('team', '', 'REGION', 'eu', 'env', 1, 1)`);
+    return stored(db);
+  })();
+  const backupPath = pathname + ".scoped.bak";
+  await createScopedMigrationSnapshot({
+    sourcePath: pathname,
+    targetPath: backupPath,
+    tables: resolveSchemaMigrationBackupTables({
+      kind: "state",
+      foundVersion: 42,
+      supportedVersion: 43,
+    })!,
+    beforePublish() {},
+  });
+  try {
+    await withStateMigrationBackupForTest(options, () => openOpenClawStateDatabase(options));
+  } finally {
+    await closeOpenClawStateDatabaseAsync();
+  }
+  {
+    using upgraded = new DatabaseSync(pathname);
+    expect(stored(upgraded)).toEqual(before.map((row) => ({ ...row, injection: null })));
+  }
+  restoreScopedMigrationSnapshot({ sourcePath: pathname, backupPath, assertCurrent() {} });
+  using restored = new DatabaseSync(pathname);
+  expect(stored(restored)).toEqual(before);
+});
+
 it("rolls back the v42 column and all version markers on commit refusal", async () => {
   const fixture = legacy();
   const { options, pathname } = fixture;

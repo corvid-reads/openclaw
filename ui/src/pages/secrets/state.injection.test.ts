@@ -8,16 +8,23 @@ import "./view.tsx";
 
 const withSetting = ["secrets.store.list", "secrets.store.set", "secrets.store.injection"];
 
-function connectedPage(methods: string[], entries: object[] = [], warningCount = 0) {
+function connectedPage(
+  methods: string[],
+  entries: object[] = [],
+  warningCount = 0,
+  edits: unknown[] = [],
+) {
   const source = createApplicationGateway();
   source.publish({
     ...source.gateway.snapshot,
     phase: "connected",
-    client: createTestGatewayClient(async (method) =>
-      method === "secrets.store.list"
-        ? { entries, ownerId: "owner" }
-        : { ok: true, reloaded: true, warningCount },
-    ),
+    client: createTestGatewayClient(async (method, params) => {
+      if (method === "secrets.store.list") {
+        return { entries, ownerId: "owner" };
+      }
+      edits.push(params);
+      return { ok: true, reloaded: true, warningCount };
+    }),
     hello: gatewayHelloForMethods(methods),
   });
   // SAFETY: this unbound page state only reads the Gateway capability.
@@ -68,4 +75,21 @@ it.each([
   expect(state.notice).toContain(saved);
   expect(state.notice).toContain("A reply that has already run a command keeps the old setting.");
   expect(state.notice).toContain("Runtime warnings: 2.");
+});
+
+it("binds a delivery change to the row it was made on", async () => {
+  const edits: unknown[] = [];
+  const row = { name: "REGION", kind: "env", injection: "on-request" };
+  const state = connectedPage(withSetting, [{ ...row, createdAtMs: 1, updatedAtMs: 2 }], 0, edits);
+  state.ensureInitialData();
+  await vi.waitFor(() => expect(state.canSetInjection()).toBe(true));
+  await state.toggleInjection(state.store.entries[0]!);
+  expect(edits).toEqual([
+    {
+      name: "REGION",
+      injection: "always",
+      expectedOwnerId: "owner",
+      expectedEntry: { createdAtMs: 1, updatedAtMs: 2, allowedHosts: [] },
+    },
+  ]);
 });

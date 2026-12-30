@@ -420,7 +420,16 @@ export class SecretsPageState {
     this.notice = null;
     return this.saveEntryTask(
       (store) =>
-        updateSecretsStoreInjection(store, { name: entry.name, injection, expectedOwnerId }),
+        updateSecretsStoreInjection(store, {
+          name: entry.name,
+          injection,
+          expectedOwnerId,
+          expectedEntry: {
+            createdAtMs: entry.createdAtMs,
+            updatedAtMs: entry.updatedAtMs,
+            allowedHosts: entry.kind === "secret" ? (entry.allowedHosts ?? []) : [],
+          },
+        }),
       () =>
         t(injection === "always" ? "secretsStore.savedAlways" : "secretsStore.savedOnRequest", {
           name: entry.name,

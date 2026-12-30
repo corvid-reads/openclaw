@@ -352,7 +352,7 @@ export function createSecretsTool(params: {
             "Only available hosts are complete; [] means no egress. Otherwise make no host claims.",
             "Stored does not prove proxy enabled or current exec snapshot; config refs are independent.",
             "Protected exec use is HTTPS proxy substitution only, not SSH/sudo passwords or stdin. `${secret:NAME}` is not shell substitution.",
-            "With injection on-request, name it in exec `secrets` on each command that uses it.",
+            "With injection on-request, name it in exec `secrets` on each command that uses it. A session keeps the tool schema it started with: if exec lists no `secrets`, pass it anyway (Gateway exec accepts it); if your tool calls cannot, ask the user to start a new session.",
           ];
           return textResult(`${guidance.join(" ")}\n\n${JSON.stringify(details)}`, details);
         }

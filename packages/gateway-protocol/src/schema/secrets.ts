@@ -93,20 +93,17 @@ export const SecretsStoreImportParamsSchema = closedObject({
   ),
 });
 
+const SecretStoreExpectedEntrySchema = closedObject({
+  createdAtMs: SecretStoreEntryMetadataProperties.createdAtMs,
+  updatedAtMs: SecretStoreEntryMetadataProperties.updatedAtMs,
+  allowedHosts: SecretStoreAllowedHostsSchema,
+});
+
 export const SecretsStoreAllowedHostsParamsSchema = closedObject({
   expectedOwnerId: NonEmptyString,
   name: SecretStoreNameSchema,
   allowedHosts: SecretStoreAllowedHostsSchema,
-  expectedEntry: Type.Optional(
-    withSince(
-      "2026.12",
-      closedObject({
-        createdAtMs: SecretStoreEntryMetadataProperties.createdAtMs,
-        updatedAtMs: SecretStoreEntryMetadataProperties.updatedAtMs,
-        allowedHosts: SecretStoreAllowedHostsSchema,
-      }),
-    ),
-  ),
+  expectedEntry: Type.Optional(withSince("2026.12", SecretStoreExpectedEntrySchema)),
 });
 
 export const SecretsStoreInjectionParamsSchema = closedObject({
@@ -114,6 +111,7 @@ export const SecretsStoreInjectionParamsSchema = closedObject({
   name: SecretStoreNameSchema,
   injection: SecretStoreInjectionSchema,
   allowedHosts: Type.Optional(SecretStoreAllowedHostsSchema),
+  expectedEntry: Type.Optional(SecretStoreExpectedEntrySchema),
 });
 
 export const SecretsStoreMutationResultSchema = closedObject({

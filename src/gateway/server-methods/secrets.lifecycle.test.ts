@@ -181,6 +181,36 @@ describe("secret store mutation lifecycle", () => {
           { name: "PLAIN_REGION", injection: "always" },
           { name: "SHARED_REGION", injection: "always" },
         ]);
+        const row = async (name: string) => {
+          const [, inventory] = await invoke("secrets.store.list", {}, reader);
+          const entry = (inventory as SecretsStoreListResult).entries.find(
+            (item) => item.name === name,
+          );
+          if (!entry) {
+            throw new Error(`${name} was missing from the inventory`);
+          }
+          const { createdAtMs, updatedAtMs } = entry;
+          const allowedHosts = entry.kind === "secret" ? (entry.allowedHosts ?? []) : [];
+          return { createdAtMs, updatedAtMs, allowedHosts };
+        };
+        const listedRow = await row("PLAIN_REGION");
+        await secretStore.deleteSecretStoreEntry({ scope, name: "PLAIN_REGION" });
+        await invoke("secrets.store.set", { name: "PLAIN_REGION", value: "us", kind: "env" });
+        expect(
+          await invoke("secrets.store.injection", { ...edit, expectedEntry: listedRow }),
+        ).toMatchObject([
+          false,
+          undefined,
+          { code: "INVALID_REQUEST", message: expect.stringContaining("changed") },
+        ]);
+        expect(await injections()).toContainEqual(["PLAIN_REGION", "on-request"]);
+        expect(
+          await invoke("secrets.store.injection", {
+            ...edit,
+            expectedEntry: await row("PLAIN_REGION"),
+          }),
+        ).toMatchObject([true, { ok: true }]);
+        expect(await injections()).toContainEqual(["PLAIN_REGION", "always"]);
       } finally {
         await lock.release();
       }

@@ -16,6 +16,7 @@ import * as sqliteSnapshot from "../infra/sqlite-snapshot.js";
 import { AGENT_FTS_SCHEMAS } from "../state/openclaw-agent-fts-schema.js";
 import { createOpenClawDatabaseMaintenanceScope } from "../state/openclaw-state-db-async-lifecycle.js";
 import * as stateFastPath from "../state/openclaw-state-db-fast-path.js";
+import { getOpenClawStatePredecessorSchema } from "../state/openclaw-state-schema-runtime.js";
 import * as schemaScope from "../state/schema-migration-backup-scope.js";
 import * as backupArtifacts from "./doctor-migration-backup-artifacts.js";
 import { restoreDoctorMigrationBackup } from "./doctor-migration-backup-restore.js";
@@ -285,6 +286,53 @@ describe("Doctor full migration backups", () => {
     expect(fs.readFileSync(legacyBackup)).toEqual(originalBytes);
     expect(fs.existsSync(originalSharedBackup)).toBe(true);
   });
+});
+
+it("restores stored secrets through Doctor after the state upgrade alters their table", async () => {
+  const fixture = createFixture((databasePath) => {
+    if (path.basename(databasePath) !== "openclaw.sqlite") {
+      return;
+    }
+    fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+    using database = new DatabaseSync(databasePath);
+    database.exec(getOpenClawStatePredecessorSchema(42));
+    database.exec(`
+      PRAGMA user_version = 42;
+      INSERT INTO schema_meta (meta_key, role, schema_version, created_at, updated_at)
+        VALUES ('primary', 'global', 42, 1, 1);
+      INSERT INTO secret_store_entries
+        (scope_kind, scope_id, name, value, kind, created_at_ms, updated_at_ms)
+        VALUES ('team', '', 'REGION', 'eu', 'env', 1, 1);
+    `);
+  }, true);
+  const stored = () => {
+    using database = new DatabaseSync(fixture.shared, { readOnly: true });
+    return database.prepare("SELECT * FROM secret_store_entries").all();
+  };
+  const before = stored();
+
+  const result = await capture({
+    env: fixture.env,
+    pendingDatabasePaths: [fixture.shared],
+    databasePaths: [],
+    versionMigrationsOnly: true,
+    pendingMigrations: [
+      { kind: "state", path: fixture.shared, foundVersion: 42, supportedVersion: 43 },
+    ],
+  });
+  expect(result.warnings).toEqual([]);
+  const [archive] = listBackups(fixture.shared);
+  expect(archive).toMatch(/\.scoped\.bak$/u);
+  {
+    using migrated = new DatabaseSync(fixture.shared);
+    migrated.exec("ALTER TABLE secret_store_entries ADD COLUMN injection TEXT");
+  }
+  await restoreDoctorMigrationBackup({
+    sourcePath: fixture.shared,
+    backupPath: archive!,
+    env: fixture.env,
+  });
+  expect(stored()).toEqual(before);
 });
 
 describe("Doctor table-scoped migration backup selection", () => {
